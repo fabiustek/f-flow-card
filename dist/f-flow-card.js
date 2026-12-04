@@ -1,5 +1,11 @@
-// f-flow-card.js – Unified Edition v1.18.1
-const FFC_VERSION = '1.18.1';
+// f-flow-card.js – Unified Edition v1.18.2
+const FFC_VERSION = '1.18.2';
+// Changes v1.18.2:
+//   SECURITY – Config strings no longer reach innerHTML unescaped: the label_* texts of the battery stats
+//           (label_cell_temp_minmax, label_bms_temp, label_total_pv_gen, label_min_cell, label_max_cell,
+//           label_batt_dis, label_endurance) go through _esc(); entity min/max/step attributes are coerced
+//           with Number() before they build evcLimInfo / evcCurInfo / the sliders; consumer colours are
+//           accepted only as real CSS colours (_safeColor) before style/SVG attributes.
 // Changes v1.18.1:
 //   FIX  – Hold-to-open popups (grid switch, EMS mode, EV start/stop, unlock, reset) are centred in the
 //           visible part of the card instead of sitting near its top.
@@ -2304,7 +2310,7 @@ class FFlowCard extends HTMLElement {
     let h = `<div class="cons">`;
     if (!list.length) h += `<div style="grid-column:1/-1;font-size:.74rem;color:#8b949e;padding:6px 2px">Nessun utilizzatore: aggiungili dall'editor (sezione Utilizzatori).</div>`;
     list.forEach((c, i) => {
-      const col = esc(c.color || pal[i % pal.length]);
+      const col = FFlowCard._safeColor(c.color, pal[i % pal.length]);
       h += `<div class="cn" id="cn${i}" data-entity="${esc(c.entity)}" style="--c:${col}">
         <ha-icon icon="${esc(c.icon || 'mdi:power-plug')}"></ha-icon>
         <div class="nm">${esc(c.name || c.entity)}</div>
@@ -2430,7 +2436,7 @@ class FFlowCard extends HTMLElement {
     const N = Math.round(h.hours * 60 / bMin);
     const W = 500, H = 170, L = 50, R = 6, T = 8, B = 22, pw = W - L - R, ph = H - T - B;
     const pal = FFlowCard.PALETTE;
-    const series = this._consumers().map((c, i) => ({ c, col: c.color || pal[i % pal.length] }))
+    const series = this._consumers().map((c, i) => ({ c, col: FFlowCard._safeColor(c.color, pal[i % pal.length]) }))
       .filter(x => x.c.chart !== false)
       .map(x => ({ ...x, b: this._bucketize(h.raw[x.c.entity], x.c.entity, h.start, h.end, N) }));
     const totalId = this.config.consumers_chart_total !== false ? this.config.consump : '';
@@ -3345,6 +3351,11 @@ class FFlowCard extends HTMLElement {
       m.style.paddingTop = Math.round(pad) + 'px';
     } catch (e) { m.style.paddingTop = '70px'; }
   }
+  // a user colour is put in style/SVG attributes: accept only #hex, rgb()/hsl() with numbers, or a colour name
+  static _safeColor(c, fallback) {
+    const v = String(c == null ? '' : c).trim();
+    return /^(#[0-9a-f]{3,8}|(rgb|hsl)a?\([0-9.,%\s]+\)|var\(--[a-z0-9-]+\)|[a-z]{3,20})$/i.test(v) ? v : fallback;
+  }
   // write only when the value changes: re-setting the same text still invalidates style/layout
   static _setH(el, h) { if (el && el._ffcH !== (h = String(h))) { el._ffcH = h; el.innerHTML = h; } }
   static _setT(el, t) { if (el && el._ffcT !== (t = String(t))) { el._ffcT = t; el.textContent = t; } }
@@ -3362,6 +3373,7 @@ class FFlowCard extends HTMLElement {
   _evcAmpView(id, a) {
     const root = this.shadowRoot, el = root.getElementById(id);
     if (!el) return;
+    a = Number(a); if (!isFinite(a)) a = 0;
     const w = this._evcAtoW(a), unitW = this._lsGet('evcUnit') === 'W';
     const fw = w >= 1000 ? (w / 1000).toFixed(2) + ' kW' : Math.round(w) + ' W';
     FFlowCard._setH(el, unitW ? `${fw.replace(/ (k?W)/, '<small>$1</small>')} <span>≈ ${a} A</span>` : `${a}<small>A</small> <span>≈ ${fw}</span>`);
@@ -3500,6 +3512,7 @@ class FFlowCard extends HTMLElement {
 
   _updateEvc() {
     if (!this._evcEnabled() || !this._hass) return;
+    const _n = (x, d) => { const v = Number(x); return isFinite(v) ? v : d; };   // entity attributes are untrusted: numbers only
     const root = this.shadowRoot, c = this.config;
     if (!root.getElementById('evcHero')) return;
     const g = (id) => root.getElementById(id);
@@ -3584,7 +3597,7 @@ class FFlowCard extends HTMLElement {
     const sh = g('evcShare'), shSt = this._evcSt(c.evc_share);
     if (sh && shSt && document.activeElement !== sh && this.shadowRoot.activeElement !== sh) {
       const a = shSt.attributes || {};
-      sh.min = a.min !== undefined ? a.min : 0; sh.max = a.max !== undefined ? a.max : 100; sh.step = a.step || 1;
+      sh.min = _n(a.min, 0); sh.max = _n(a.max, 100); sh.step = _n(a.step, 1) || 1;
       this._evcShareMin = sh.min; this._evcShareMax = sh.max;
       let v = parseFloat(shSt.state);
       const sent = this._evcShareSent;
@@ -3597,19 +3610,19 @@ class FFlowCard extends HTMLElement {
     let limit = null;
     if (lr && lrSt) {
       const a = lrSt.attributes || {};
-      lr.min = a.min !== undefined ? a.min : 6; lr.max = a.max !== undefined ? a.max : 32; lr.step = a.step || 1;
+      lr.min = _n(a.min, 6); lr.max = _n(a.max, 32); lr.step = _n(a.step, 1) || 1;
       let v = parseFloat(lrSt.state);
       const sent = this._evcLimSent;
       if (sent && v !== sent.v && Date.now() - sent.at < 10000) v = sent.v; else this._evcLimSent = null;
       if (isFinite(v)) limit = v;
       if (!this._evcLimDrag && this.shadowRoot.activeElement !== lr) { lr.value = v; this._evcAmpView('evcLimVal', v); }
-      const li = g('evcLimInfo'); if (li) FFlowCard._setH(li, `min ${lr.min} A · max ${lr.max} A`);
+      const li = g('evcLimInfo'); if (li) FFlowCard._setH(li, `min ${_n(lr.min, 6)} A · max ${_n(lr.max, 32)} A`);
     }
     // max current slider (locked while the smart PV mode drives it)
     const cr = g('evcCurRange'), crSt = this._evcSt(c.evc_max_current);
     if (cr && crSt) {
       const a = crSt.attributes || {};
-      cr.min = a.min !== undefined ? a.min : 6; cr.max = a.max !== undefined ? a.max : 32; cr.step = a.step || 1;
+      cr.min = _n(a.min, 6); cr.max = _n(a.max, 32); cr.step = _n(a.step, 1) || 1;
       if (limit !== null) cr.max = Math.max(Number(cr.min), Math.min(Number(cr.max), limit));   // never above the user limit
       const pv = this._evcSt(c.evc_pv_auto), locked = !!pv && pv.state === 'on';
       cr.disabled = locked;
@@ -3620,7 +3633,7 @@ class FFlowCard extends HTMLElement {
         cr.value = v; this._evcCurView(v);
       }
       const off = this._val(c.evc_offered_current);
-      const info = g('evcCurInfo'); if (info) FFlowCard._setH(info, `min ${cr.min} A · max ${cr.max} A${limit !== null ? ' (limite)' : ''}` + (off !== null ? `<br>offerta dalla box: ${off} A` : ''));
+      const info = g('evcCurInfo'); if (info) FFlowCard._setH(info, `min ${_n(cr.min, 6)} A · max ${_n(cr.max, 32)} A${limit !== null ? ' (limite)' : ''}` + (off !== null ? `<br>offerta dalla box: ${_n(off, 0)} A` : ''));
       const note = g('evcCurNote'); if (note) FFlowCard._setT(note, locked ? '🔒 Comandata dalla carica intelligente FV: spegnila per regolare a mano.' : 'Il valore viene inviato quando lasci il cursore.');
     }
     { const unit = g('evcUnit'); if (unit) unit.querySelectorAll('[data-u]').forEach(u => u.classList.toggle('on', u.dataset.u === (this._lsGet('evcUnit') || 'A'))); }
@@ -4895,21 +4908,21 @@ class FFlowCard extends HTMLElement {
       <div class="dv"></div>
       ${this._orderSections({ bms: !showBattStats ? '' : `<div id="battStatsWrap">
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;margin-top:5px">
-        <div class="st"><div class="l">${this.config.label_cell_temp_minmax || 'TEMP CELLE MIN/MAX'}</div><div class="v" id="bTemp1">-- °C</div></div>
-        <div class="st"><div class="l">${this.config.label_bms_temp || 'TEMP BMS'}</div><div class="v" id="bTemp2">-- °C</div></div>
-        <div class="st"><div class="l">${this.config.label_total_pv_gen || 'PRODUZIONE FV TOT.'}</div><div class="v" id="bTotalPvGen">-- kWh</div></div>
+        <div class="st"><div class="l">${this._esc(this.config.label_cell_temp_minmax || 'TEMP CELLE MIN/MAX')}</div><div class="v" id="bTemp1">-- °C</div></div>
+        <div class="st"><div class="l">${this._esc(this.config.label_bms_temp || 'TEMP BMS')}</div><div class="v" id="bTemp2">-- °C</div></div>
+        <div class="st"><div class="l">${this._esc(this.config.label_total_pv_gen || 'PRODUZIONE FV TOT.')}</div><div class="v" id="bTotalPvGen">-- kWh</div></div>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;margin-top:4px">
-        <div class="st"><div class="l">${this.config.label_min_cell || 'Cella Min'}</div><div class="v" id="bMinCell">-- V</div></div>
-        <div class="st"><div class="l">${this.config.label_max_cell || 'Cella Max'}</div><div class="v" id="bMaxCell">-- V</div></div>
-        <div class="st"><div class="l">${this.config.label_batt_dis || 'Scarica Batt.'}</div><div class="v" id="bBattDis">-- kWh</div></div>
+        <div class="st"><div class="l">${this._esc(this.config.label_min_cell || 'Cella Min')}</div><div class="v" id="bMinCell">-- V</div></div>
+        <div class="st"><div class="l">${this._esc(this.config.label_max_cell || 'Cella Max')}</div><div class="v" id="bMaxCell">-- V</div></div>
+        <div class="st"><div class="l">${this._esc(this.config.label_batt_dis || 'Scarica Batt.')}</div><div class="v" id="bBattDis">-- kWh</div></div>
       </div>
       ${(this.config._labels_custom_entities && (this.config.label_entity_custom1 || this.config.label_entity_custom2)) ? `<div style="display:grid;grid-template-columns:repeat(${this.config.label_entity_custom1 && this.config.label_entity_custom2 ? 2 : 1},1fr);gap:4px;margin-top:4px">
         ${[1, 2].filter(i => this.config['label_entity_custom' + i]).map(i => `<div class="st"><div class="l">${this._esc(this.config['label_custom' + i] || 'CAMPO ' + i)}</div><div class="v" id="bCustom${i}">--</div></div>`).join('')}
       </div>` : ''}
       <div style="margin-top:4px">
         <div class="st" style="display:flex;flex-direction:row;align-items:flex-end;justify-content:space-between;gap:8px;padding:4px 9px 5px;width:100%;box-sizing:border-box">
-          <div class="l" id="bEnduStatLbl" style="margin-bottom:0;white-space:nowrap;line-height:1.4">${this.config.label_endurance || 'AUTONOMIA'}</div>
+          <div class="l" id="bEnduStatLbl" style="margin-bottom:0;white-space:nowrap;line-height:1.4">${this._esc(this.config.label_endurance || 'AUTONOMIA')}</div>
           <div style="display:flex;align-items:flex-end;gap:10px;flex-shrink:0">
             <div class="v" id="bEnduranceStat" style="font-size:.88rem;line-height:1.2">--</div>
             <div id="bEnduranceTime" style="font-size:.7rem;color:#8b949e;letter-spacing:.3px;white-space:nowrap;line-height:1.4">Fino a --</div>
